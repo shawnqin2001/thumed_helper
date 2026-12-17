@@ -1,6 +1,4 @@
 // Two-language string table. F2 toggles at runtime, Chinese is the default.
-// ponytail: plain structs of &'static str; swap in a real i18n crate only if a
-// third language or plural rules appear.
 
 use crate::environment::CheckItem;
 use crate::error::{Invalid, ThumedError};
@@ -75,6 +73,7 @@ pub struct Strings {
     pub footer_form: &'static str,
     pub footer_confirm: &'static str,
     pub footer_back: &'static str,
+    pub footer_forward_starting: &'static str,
     pub footer_forward: &'static str,
     pub footer_initialize: &'static str,
     pub footer_install_wait: &'static str,
@@ -88,6 +87,7 @@ pub struct Strings {
     pub check_repo: &'static str,
     pub check_pending: &'static str,
     pub check_running: &'static str,
+    pub forward_starting: &'static str,
     pub forward_running: &'static str,
     pub forward_url: &'static str,
     pub status_loading: &'static str,
@@ -98,6 +98,7 @@ pub struct Strings {
     pub status_login_ended: &'static str,
     pub status_forward_stopped: &'static str,
     pub status_forward_failed: &'static str,
+    pub status_browser_opened: &'static str,
     pub status_pod_range: &'static str,
     pub status_installing: &'static str,
     pub status_installed: &'static str,
@@ -140,7 +141,7 @@ pub const ZH: Strings = Strings {
         "重新检查并配置环境。",
     ],
     install_labels: [
-        "Pod 名称（小写字母和数字）",
+        "Pod 名称（小写字母开头，仅含小写字母和数字，最多 32 位）",
         "CPU 核数（留空默认为 8）",
         "内存（留空默认为 50Gi）",
     ],
@@ -166,7 +167,7 @@ pub const ZH: Strings = Strings {
     initialize_hint: "config 路径：",
     initialize_password: "密码（默认 Test1234）",
     panel_install_failed: "创建失败",
-    pod_waiting: "等待 Pod Running（最长 30 秒）……",
+    pod_waiting: "等待 Pod Running（最长 {} 秒）……",
     no_pods_loaded: "无 Pod。",
     and_more: "另有 {} 个",
     picker_number: "编号",
@@ -174,13 +175,14 @@ pub const ZH: Strings = Strings {
     uninstall_pod: "Pod：{}",
     uninstall_release: "Helm release：{}",
     status_label: "状态：",
-    footer_menu: "↑/↓ 选择   Enter 确认   q/Esc 退出",
+    footer_menu: "↑/↓ 选择   Enter 确认   r 刷新   q/Esc 退出",
     footer_picker: "↑/↓ 选择   数字跳转   Enter 确认   Esc 返回",
     footer_form: "↑/↓/Tab 切换   Enter 提交   Esc 取消",
     footer_confirm: "y 确认   n/Esc 取消",
     footer_uninstall_wait: "卸载中，请等待。",
-    footer_back: "↑/↓/PgUp/PgDn 浏览   Enter/Esc 返回   r 重查   u 账号",
-    footer_forward: "Esc/q 停止",
+    footer_back: "↑/↓/j/k/PgUp/PgDn 浏览   Enter/Esc 返回   r 重查   u 账号",
+    footer_forward_starting: "Esc/q 停止",
+    footer_forward: "o 打开浏览器   Esc/q 停止",
     footer_initialize: "输入密码   Enter 继续   Delete 清空   Esc 返回",
     footer_install_wait: "创建中，请等待。",
     footer_install_result: "Enter/Esc 返回",
@@ -192,6 +194,7 @@ pub const ZH: Strings = Strings {
     check_repo: "Helm 仓库",
     check_pending: "待检查",
     check_running: "配置环境……",
+    forward_starting: "Pod {}：正在启动端口 {} 转发……",
     forward_running: "Pod {}：端口 {} 已转发。",
     forward_url: "http://localhost:{}",
     status_loading: "加载 Pod……",
@@ -202,6 +205,7 @@ pub const ZH: Strings = Strings {
     status_login_ended: "登录结束。",
     status_forward_stopped: "转发已停止。",
     status_forward_failed: "转发中断：{}",
+    status_browser_opened: "已在浏览器中打开。",
     status_pod_range: "编号范围：1–{}。",
     status_installing: "创建中……",
     status_installed: "Pod 已 Running。",
@@ -218,7 +222,7 @@ pub const ZH: Strings = Strings {
     setup_prerequisite: "已跳过：前置检查失败。",
     invalid_platform: "仅支持 macOS/Linux/Windows x86_64/arm64。",
     invalid_download: "校验失败，未安装。",
-    invalid_pod_name: "Pod 名称仅限小写字母和数字。",
+    invalid_pod_name: "Pod 名称需以小写字母开头，仅含小写字母和数字（最多 32 位）。",
     invalid_cpu: "CPU 必须为 1–255 的整数。",
     invalid_memory: "内存必须为 1–255 GB 的整数。",
     invalid_release_name: "无法从 Pod 名称确定 release。",
@@ -244,7 +248,7 @@ pub const EN: Strings = Strings {
         "Check and configure the environment again.",
     ],
     install_labels: [
-        "Pod name (lowercase letters and digits)",
+        "Pod name (start with a-z, lowercase/digits, max 32)",
         "CPU (blank = 8)",
         "Memory (blank = 50Gi)",
     ],
@@ -270,7 +274,7 @@ pub const EN: Strings = Strings {
     initialize_hint: "Config path:",
     initialize_password: "Password (default Test1234)",
     panel_install_failed: "Creation failed",
-    pod_waiting: "Waiting for Pod Running (up to 30 seconds)...",
+    pod_waiting: "Waiting for Pod Running (up to {} seconds)...",
     no_pods_loaded: "No pods.",
     and_more: "{} more",
     picker_number: "number",
@@ -278,13 +282,14 @@ pub const EN: Strings = Strings {
     uninstall_pod: "Pod: {}",
     uninstall_release: "Helm release: {}",
     status_label: "Status: ",
-    footer_menu: "↑/↓ select   Enter confirm   q/Esc quit",
+    footer_menu: "↑/↓ select   Enter confirm   r refresh   q/Esc quit",
     footer_picker: "↑/↓ select   number jump   Enter confirm   Esc back",
     footer_form: "↑/↓/Tab switch   Enter submit   Esc cancel",
     footer_confirm: "y confirm   n/Esc cancel",
     footer_uninstall_wait: "Uninstalling. Wait.",
-    footer_back: "↑/↓/PgUp/PgDn scroll   Enter/Esc back   r recheck   u credentials",
-    footer_forward: "Esc/q stop",
+    footer_back: "↑/↓/j/k/PgUp/PgDn scroll   Enter/Esc back   r recheck   u credentials",
+    footer_forward_starting: "Esc/q stop",
+    footer_forward: "o open browser   Esc/q stop",
     footer_initialize: "Type password   Enter continue   Delete clear   Esc back",
     footer_install_wait: "Creating. Wait.",
     footer_install_result: "Enter/Esc back",
@@ -296,6 +301,7 @@ pub const EN: Strings = Strings {
     check_repo: "Helm repo",
     check_pending: "Pending",
     check_running: "Configuring environment...",
+    forward_starting: "Pod {}: starting port {} forwarding...",
     forward_running: "Pod {}: port {} forwarded.",
     forward_url: "http://localhost:{}",
     status_loading: "Loading pods...",
@@ -306,6 +312,7 @@ pub const EN: Strings = Strings {
     status_login_ended: "Login ended.",
     status_forward_stopped: "Forwarding stopped.",
     status_forward_failed: "Forwarding failed: {}",
+    status_browser_opened: "Opened in browser.",
     status_pod_range: "Number range: 1–{}.",
     status_installing: "Creating...",
     status_installed: "Pod is Running.",
@@ -322,18 +329,30 @@ pub const EN: Strings = Strings {
     setup_prerequisite: "Skipped: prerequisite failed.",
     invalid_platform: "Supports macOS/Linux/Windows x86_64/arm64 only.",
     invalid_download: "Verification failed; not installed.",
-    invalid_pod_name: "Pod name: lowercase letters and digits only.",
+    invalid_pod_name: "Pod name: start with a-z, lowercase/digits only, max 32 chars.",
     invalid_cpu: "CPU: integer 1–255.",
     invalid_memory: "Memory: integer 1–255 GB.",
     invalid_release_name: "Cannot derive release from pod name.",
     invalid_release_changed: "Release changed. Select again.",
 };
 
-/// Replace each `{}` in order with the given arguments.
+/// Single-pass replacement of each `{}` placeholder with the corresponding
+/// argument. Substituted values containing `{}` are never re-expanded.
 pub fn fill(template: &str, args: &[&str]) -> String {
-    let mut out = template.to_string();
-    for arg in args {
-        out = out.replacen("{}", arg, 1);
+    let mut parts = template.split("{}");
+    let Some(first) = parts.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(template.len());
+    out.push_str(first);
+    let mut arg_iter = args.iter();
+    for part in parts {
+        if let Some(arg) = arg_iter.next() {
+            out.push_str(arg);
+        } else {
+            out.push_str("{}");
+        }
+        out.push_str(part);
     }
     out
 }
@@ -404,9 +423,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fill_replaces_in_order() {
+    fn fill_replaces_in_single_pass() {
         assert_eq!(fill("a {} b {}", &["1", "2"]), "a 1 b 2");
         assert_eq!(fill("no args", &[]), "no args");
+        assert_eq!(
+            fill("{} failed: {}", &["cmd {}", "boom"]),
+            "cmd {} failed: boom"
+        );
+        assert_eq!(fill("{} and {}", &["only-one"]), "only-one and {}");
     }
 
     #[test]

@@ -43,7 +43,9 @@ impl Invalid {
                 "Automatic installation supports macOS, Linux and Windows on x86_64/arm64."
             }
             Self::DownloadVerification => "Download verification failed; no tool was installed.",
-            Self::PodName => "Pod name must contain only lowercase letters and numbers.",
+            Self::PodName => {
+                "Pod name must start with a lowercase letter, contain only lowercase letters and digits, and be at most 32 characters."
+            }
             Self::CpuValue => "CPU cores must be a whole number between 1 and 255.",
             Self::MemoryValue => "Memory GB must be a whole number between 1 and 255.",
             Self::NoReleaseName => "Helm release cannot be derived from the pod name.",
@@ -98,7 +100,7 @@ mod tests {
     fn display_formats_errors() {
         assert_eq!(
             ThumedError::from(Invalid::PodName).to_string(),
-            "Pod name must contain only lowercase letters and numbers."
+            "Pod name must start with a lowercase letter, contain only lowercase letters and digits, and be at most 32 characters."
         );
         assert_eq!(
             ThumedError::MissingTool("helm".to_string()).to_string(),
