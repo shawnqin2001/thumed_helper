@@ -1,9 +1,12 @@
-name: Rust Build & Release
+name: Rust CI & Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -15,11 +18,42 @@ env:
   PROJECT_NAME: thumed_helper
 
 jobs:
+  check:
+    name: Format, Clippy & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test
+
   build:
+    name: Build (${{ matrix.target }})
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Linux (x86_64)
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+
           # macOS Intel (x86_64)
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -28,7 +62,7 @@ jobs:
           - os: macos-14
             target: aarch64-apple-darwin
 
-          # Windows
+          # Windows (x86_64)
           - os: windows-latest
             target: x86_64-pc-windows-msvc
 
@@ -39,13 +73,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          profile: minimal
-          toolchain: stable
-          override: true
-          components: rustfmt, clippy
           targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Show Rust version
         run: rustc --version
@@ -53,19 +86,14 @@ jobs:
       - name: Build (release)
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: List build artifacts
-        run: |
-          echo "Build target: ${{ matrix.target }}"
-          ls -R target/${{ matrix.target }}/release
-
-      - name: Package artifacts (macOS)
-        if: startsWith(matrix.os, 'macos')
+      - name: Package artifacts (Unix)
+        if: runner.os != 'Windows'
         run: |
           zip -j ${{ env.PROJECT_NAME }}-${{ matrix.target }}.zip \
             target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}
 
       - name: Package artifacts (Windows)
-        if: matrix.os == 'windows-latest'
+        if: runner.os == 'Windows'
         run: |
           Compress-Archive -Path target/${{ matrix.target }}/release/${{ env.PROJECT_NAME }}.exe `
             -DestinationPath ${{ env.PROJECT_NAME }}-${{ matrix.target }}.zip
