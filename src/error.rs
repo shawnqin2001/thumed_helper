@@ -10,6 +10,10 @@ pub enum Invalid {
     SetupPrerequisite,
     UnsupportedPlatform,
     DownloadVerification,
+    ConfigSourceNotFound,
+    ConfigArchive,
+    MissingBundleCert,
+    UnsafeBundlePath,
     PodName,
     CpuValue,
     MemoryValue,
@@ -43,6 +47,16 @@ impl Invalid {
                 "Automatic installation supports macOS, Linux and Windows on x86_64/arm64."
             }
             Self::DownloadVerification => "Download verification failed; no tool was installed.",
+            Self::ConfigSourceNotFound => "Config zip file was not found.",
+            Self::ConfigArchive => {
+                "Invalid kubeconfig bundle (certificate-based zip only)."
+            }
+            Self::MissingBundleCert => {
+                "The kubeconfig bundle is missing a referenced certificate or key file."
+            }
+            Self::UnsafeBundlePath => {
+                "Unsafe path or symlink in kubeconfig bundle or destination."
+            }
             Self::PodName => {
                 "Pod name must start with a lowercase letter, contain only lowercase letters and digits, and be at most 32 characters."
             }

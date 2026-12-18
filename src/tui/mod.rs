@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::runner::CommandRunner;
 use crate::tools::SetupStep;
 use crossterm::cursor;
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -28,7 +28,7 @@ struct TerminalSession;
 impl TerminalSession {
     fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
-        if let Err(error) = execute!(io::stdout(), EnterAlternateScreen) {
+        if let Err(error) = execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste) {
             let _ = disable_raw_mode();
             return Err(error);
         }
@@ -39,7 +39,12 @@ impl TerminalSession {
 impl Drop for TerminalSession {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
+        let _ = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            LeaveAlternateScreen,
+            cursor::Show
+        );
     }
 }
 
@@ -72,7 +77,11 @@ impl<'a> SuspendGuard<'a> {
 
     fn restore(mut self) -> io::Result<()> {
         self.active = false;
-        execute!(self.terminal.backend_mut(), EnterAlternateScreen)?;
+        execute!(
+            self.terminal.backend_mut(),
+            EnterAlternateScreen,
+            EnableBracketedPaste
+        )?;
         enable_raw_mode()?;
         self.terminal.clear()?;
         self.terminal.hide_cursor()?;
@@ -83,7 +92,11 @@ impl<'a> SuspendGuard<'a> {
 impl Drop for SuspendGuard<'_> {
     fn drop(&mut self) {
         if self.active {
-            let _ = execute!(self.terminal.backend_mut(), EnterAlternateScreen);
+            let _ = execute!(
+                self.terminal.backend_mut(),
+                EnterAlternateScreen,
+                EnableBracketedPaste
+            );
             let _ = enable_raw_mode();
             let _ = self.terminal.clear();
             let _ = self.terminal.hide_cursor();
@@ -125,7 +138,11 @@ impl UiHost for CrosstermHost {
         // failure still restores the TUI on drop.
         let guard = SuspendGuard::new(&mut self.terminal);
         disable_raw_mode()?;
-        execute!(guard.terminal.backend_mut(), LeaveAlternateScreen)?;
+        execute!(
+            guard.terminal.backend_mut(),
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        )?;
         guard.terminal.show_cursor()?;
         let action_result = action();
         guard.restore()?;
@@ -150,14 +167,14 @@ pub fn run(paths: &AppPaths, runner: &dyn CommandRunner) -> Result<()> {
         if !event::poll(POLL_INTERVAL)? {
             continue;
         }
-        let Event::Key(key) = event::read()? else {
-            continue;
-        };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        if input::handle_event(&mut app, &mut host, runner, key)? == ControlFlow::Exit {
-            break Ok(());
+        match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => {
+                if input::handle_event(&mut app, &mut host, runner, key)? == ControlFlow::Exit {
+                    break Ok(());
+                }
+            }
+            Event::Paste(text) => input::handle_paste(&mut app, &text),
+            _ => {}
         }
     };
 
@@ -168,11 +185,11 @@ pub fn run(paths: &AppPaths, runner: &dyn CommandRunner) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::input::{
-        finish_installation, handle_event, handle_key, ControlFlow, KeyError, UiHost,
+        finish_installation, handle_event, handle_key, handle_paste, ControlFlow, KeyError, UiHost,
     };
     use super::state::{
-        App, ConfirmUninstallState, CredentialsForm, InstallField, MenuItem, ReportState, Screen,
-        Status,
+        App, ConfirmUninstallState, CredentialsForm, InitializeField, InstallField, MenuItem,
+        ReportState, Screen, Status,
     };
     use super::view;
     use crate::cluster::PodInfo;
@@ -329,6 +346,17 @@ mod tests {
         let mut host = TestHost::new(100, 36);
         let runner = FakeRunner::failing_all("unused");
 
+        // When kubeconfig does not exist yet, focus starts on ConfigZip; Tab moves to Password.
+        let Screen::Initialize(state) = &app.screen else {
+            panic!("expected Initialize screen");
+        };
+        assert_eq!(state.focused, InitializeField::ConfigZip);
+        handle_key(&mut app, &mut host, &runner, key(KeyCode::Tab)).unwrap();
+        let Screen::Initialize(state) = &app.screen else {
+            panic!("expected Initialize screen");
+        };
+        assert_eq!(state.focused, InitializeField::Password);
+
         // Ctrl+V must not insert characters into the password field.
         handle_key(
             &mut app,
@@ -374,6 +402,145 @@ mod tests {
         assert!(host
             .render(&app)
             .contains(Lang::Zh.t().invalid_saved_credentials));
+    }
+
+    fn write_sample_kube_zip(path: &std::path::Path, key_bytes: &[u8]) {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let config = r#"apiVersion: v1
+clusters:
+- cluster:
+    certificate-authority: student01/ca.crt
+    server: https://166.111.153.65:6443
+  name: med.thu
+contexts:
+- context:
+    cluster: med.thu
+    namespace: lanxlab-student01
+    user: student01
+  name: student01@med.thu
+current-context: student01@med.thu
+kind: Config
+preferences: {}
+users:
+- name: student01
+  user:
+    client-certificate: student01/student01.crt
+    client-key: student01/student01.key
+"#;
+        for (name, bytes) in [
+            ("out/student01/ca.crt", b"SYNTHETIC-CA".as_slice()),
+            ("out/student01/student01.crt", b"SYNTHETIC-CERT".as_slice()),
+            ("out/student01/student01.key", key_bytes),
+            ("out/student01/config", config.as_bytes()),
+        ] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn initialize_imports_zip_via_paste_and_displays_backup_in_report() {
+        let paths = unique_paths("zip_import_tui");
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        let zip_path = paths.config_dir().join("student01_20260425.zip");
+        write_sample_kube_zip(&zip_path, b"KEY-V1");
+
+        let runner = FakeRunner::new(|spec| {
+            let cmd = spec.display_command();
+            if cmd == "kubectl version --client" {
+                Ok("Client Version: v1.31.0\n".into())
+            } else if cmd.starts_with("kubectl config view") {
+                Ok(
+                    "student01@med.thu\nstudent01\nhttps://166.111.153.65:6443\nlanxlab-student01"
+                        .into(),
+                )
+            } else if cmd == "helm version --short" {
+                Ok("v3.16.0\n".into())
+            } else if cmd.starts_with("kubectl get pods") {
+                Ok("lab-med-xyz 1/1 Running 0 8m\n".into())
+            } else {
+                Ok(String::new())
+            }
+        });
+
+        // Fresh launch with missing kubeconfig: paste quoted path with trailing newline.
+        let mut app = App::new(paths.clone());
+        let mut host = TestHost::new(120, 40);
+        handle_paste(&mut app, &format!("\"{}\"\n", zip_path.display()));
+        handle_event(&mut app, &mut host, &runner, key(KeyCode::Enter)).unwrap();
+
+        assert!(paths.kubeconfig().is_file());
+        assert!(matches!(app.screen, Screen::Report(_)));
+        assert_eq!(app.pods.len(), 1);
+        let written = std::fs::read_to_string(paths.kubeconfig()).unwrap();
+        assert!(written.contains("certificate-authority-data:"));
+        assert!(written.contains("client-key-data:"));
+
+        // Renewal launch (uninitialized marker removed, kubeconfig exists):
+        // focus starts on Password; BackTab switches to ConfigZip, and replacing
+        // existing config creates a backup shown in both Zh and En on Report.
+        std::fs::remove_file(paths.init_marker()).unwrap();
+        let renewal_zip = paths.config_dir().join("student01_renewal.zip");
+        write_sample_kube_zip(&renewal_zip, b"KEY-V2");
+
+        let mut app2 = App::new(paths.clone());
+        let Screen::Initialize(state) = &app2.screen else {
+            panic!("expected Initialize screen");
+        };
+        assert_eq!(state.focused, InitializeField::Password);
+
+        handle_event(&mut app2, &mut host, &runner, key(KeyCode::BackTab)).unwrap();
+        handle_paste(&mut app2, &renewal_zip.display().to_string());
+        handle_event(&mut app2, &mut host, &runner, key(KeyCode::Enter)).unwrap();
+
+        assert!(matches!(app2.screen, Screen::Report(_)));
+        let report_zh = host.render_unwrapped(&app2);
+        assert!(report_zh.contains("已备份旧 config："));
+        assert!(report_zh.contains(".bak."));
+
+        app2.toggle_lang();
+        let report_en = host.render_unwrapped(&app2);
+        assert!(report_en.contains("Backed up previous config:"));
+
+        std::fs::remove_dir_all(paths.config_dir()).unwrap();
+    }
+
+    #[test]
+    fn initialize_keeps_input_and_shows_error_on_bad_zip() {
+        let paths = unique_paths("bad_zip_tui");
+        let mut app = App::new(paths.clone());
+        let mut host = TestHost::new(100, 36);
+        let runner = FakeRunner::failing_all("should not run");
+
+        handle_paste(&mut app, "/nonexistent/path/student.zip");
+        handle_event(&mut app, &mut host, &runner, key(KeyCode::Enter)).unwrap();
+
+        assert!(runner.commands.borrow().is_empty());
+        let Screen::Initialize(state) = &app.screen else {
+            panic!("must remain on Initialize screen after bad zip path");
+        };
+        assert_eq!(state.config_zip, "/nonexistent/path/student.zip");
+        assert!(host
+            .render_unwrapped(&app)
+            .contains(Lang::Zh.t().invalid_config_source_not_found));
+
+        app.toggle_lang();
+        assert!(host
+            .render_unwrapped(&app)
+            .contains(Lang::En.t().invalid_config_source_not_found));
+
+        handle_event(&mut app, &mut host, &runner, key(KeyCode::Delete)).unwrap();
+        let Screen::Initialize(state) = &app.screen else {
+            panic!("expected Initialize screen");
+        };
+        assert!(state.config_zip.is_empty());
     }
 
     #[test]

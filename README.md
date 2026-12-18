@@ -3,8 +3,9 @@
 Terminal UI for creating, entering and removing your RStudio pod on the THU Med
 computational cluster. Works on macOS, Linux and Windows.
 
-启动后按提示存放管理员提供的 `config` 文件即可。默认路径为 `~/.kube/config`
-（Windows 为 `%USERPROFILE%\.kube\config`），也支持 `KUBECONFIG` 路径列表。
+首次启动时可直接拖入或输入管理员提供的配置 `.zip` 包路径自动配置（也可手动将
+`config` 放到目标路径）。默认目标路径为 `~/.kube/config`（Windows 为
+`%USERPROFILE%\.kube\config`），也支持 `KUBECONFIG` 路径列表。
 程序会自动检查环境，安装缺少的 kubectl、Helm，并配置 Helm 仓库。
 
 ## 使用 / Usage
@@ -36,9 +37,12 @@ pod list before returning to the menu.
 
 ### 首次使用 / First launch
 
-首次启动会咨询登录密码，输入框预填默认值 `Test1234`。请确认或修改密码，
-并将 `config` 文件放到提示位置。按 `Enter` 后程序自动继续：复用可用的
-kubectl/Helm，安装缺少的工具，校验当前配置
+首次启动会进入初始化界面，可直接输入或拖入管理员提供的配置 `.zip` 包路径
+（留空则使用目标位置的已有 `config`），并确认或修改预填的默认登录密码 `Test1234`。
+导入 `.zip` 时程序会自动解析包内的 `config` 与引用的 CA、客户端证书和私钥，生成
+自包含的 kubeconfig 写入目标路径；若目标位置已有 `config`，会先自动备份
+（如 `config.bak.<时间戳>`）再替换，且不修改原有证书文件。按 `Enter` 后程序自动
+继续：复用可用的 kubectl/Helm，安装缺少的工具，校验当前配置
 引用的证书和密钥，检测集群访问并添加/更新 Helm 仓库。初始化过程中会逐步显示
 正在检查、获取版本、下载安装包/校验文件、校验 SHA-256、解压、验证可执行文件、
 安装及更新仓库等操作，并显示已完成项目和待检查项目。
@@ -67,8 +71,12 @@ Helm 3，使用 HTTPS、SHA-256 校验及运行验证后安装到应用配置目
 此操作只更改本地应用登录信息，不更改 kubeconfig 身份或集群中的实际密码。
 
 
-On first launch, confirm or replace the prefilled `Test1234` login password and
-place the administrator-provided config at the displayed path. Press `Enter` to
+On first launch, optionally paste or drag the administrator-provided config `.zip`
+bundle (leave blank to use an existing kubeconfig at the displayed path) and
+confirm or replace the prefilled `Test1234` login password. Importing a `.zip`
+embeds the referenced CA, client certificate, and client key into a self-contained
+kubeconfig at the target path, backing up any existing config file before
+replacing it without altering existing certificate files. Press `Enter` to
 set up missing tools and continue environment checks. Completed checks remain
 in a scrollable report, including the plaintext lecture username and password.
 Use Update user information (or `u` in the report) to save a context-bound override.

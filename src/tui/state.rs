@@ -202,16 +202,52 @@ impl CredentialsForm {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InitializeField {
+    ConfigZip,
+    Password,
+}
+
+impl InitializeField {
+    pub const ALL: [Self; 2] = [Self::ConfigZip, Self::Password];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::ConfigZip => 0,
+            Self::Password => 1,
+        }
+    }
+
+    pub fn shift(self, delta: isize) -> Self {
+        Self::ALL[move_index(self.index(), delta, Self::ALL.len())]
+    }
+}
+
 pub struct InitializeState {
+    pub config_zip: String,
     pub password: String,
     pub edited: bool,
+    pub focused: InitializeField,
 }
 
 impl InitializeState {
-    pub fn new() -> Self {
+    pub fn new(kubeconfig_exists: bool) -> Self {
         Self {
+            config_zip: String::new(),
             password: config::LECTURE_PASSWORD.to_string(),
             edited: false,
+            focused: if kubeconfig_exists {
+                InitializeField::Password
+            } else {
+                InitializeField::ConfigZip
+            },
+        }
+    }
+
+    pub fn field(&self, field: InitializeField) -> &str {
+        match field {
+            InitializeField::ConfigZip => &self.config_zip,
+            InitializeField::Password => &self.password,
         }
     }
 }
@@ -327,11 +363,15 @@ pub struct App {
 
 impl App {
     pub fn new(paths: AppPaths) -> Self {
-        let ready = environment::is_initialized(&paths) && paths.kubeconfig().is_file();
+        let kubeconfig_exists = paths.kubeconfig().is_file();
+        let ready = environment::is_initialized(&paths) && kubeconfig_exists;
         let (screen, status) = if ready {
             (Screen::Menu, Status::Loading)
         } else {
-            (Screen::Initialize(InitializeState::new()), Status::Empty)
+            (
+                Screen::Initialize(InitializeState::new(kubeconfig_exists)),
+                Status::Empty,
+            )
         };
         Self {
             paths,

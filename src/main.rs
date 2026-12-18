@@ -4,6 +4,7 @@ mod credentials;
 mod environment;
 mod error;
 mod i18n;
+mod kubeconfig_import;
 mod runner;
 mod tools;
 mod tui;

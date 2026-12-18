@@ -5,8 +5,8 @@ use crate::error::{Invalid, ThumedError};
 use crate::i18n::{check_name, error_text, fill, setup_step_name};
 use crate::tools::SetupStep;
 use crate::tui::state::{
-    App, ConfirmUninstallState, CredentialField, CredentialsForm, ForwardingState, InitializeState,
-    InstallField, InstallForm, MenuItem, PodPickerState, Screen, MAX_PODS_SHOWN,
+    App, ConfirmUninstallState, CredentialField, CredentialsForm, ForwardingState, InitializeField,
+    InitializeState, InstallField, InstallForm, MenuItem, PodPickerState, Screen, MAX_PODS_SHOWN,
 };
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -126,23 +126,28 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, checking: bool) {
 
 fn draw_initialize(frame: &mut Frame, area: Rect, app: &App, state: &InitializeState) {
     let t = app.lang.t();
-    let lines = vec![
-        Line::from(t.initialize_hint),
+    let mut lines = vec![
+        Line::from(format!(
+            "{} {}",
+            t.initialize_hint,
+            app.paths.kubeconfig().display()
+        )),
         Line::from(""),
-        Line::from(app.paths.kubeconfig().display().to_string()),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!("{}: {}", t.initialize_password, state.password),
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("▏", Style::default().fg(Color::Cyan)),
-        ]),
-        Line::from(""),
-        status_line(app),
     ];
+    for field in InitializeField::ALL {
+        let label = match field {
+            InitializeField::ConfigZip => t.initialize_zip,
+            InitializeField::Password => t.initialize_password,
+        };
+        lines.push(format_form_field(
+            label,
+            state.field(field),
+            field == state.focused,
+            true,
+        ));
+    }
+    lines.push(Line::from(""));
+    lines.push(status_line(app));
     frame.render_widget(
         Paragraph::new(lines)
             .block(
@@ -330,6 +335,10 @@ pub fn report_paragraph(
         ));
         let details = match result {
             Some(Ok(CheckDetail::Text(detail))) => detail.clone(),
+            Some(Ok(CheckDetail::Kubeconfig { path, backup })) => match backup {
+                Some(backup) => format!("{}\n{}", path, fill(t.initialize_backup_note, &[backup])),
+                None => path.clone(),
+            },
             Some(Ok(CheckDetail::Account(info))) => format!(
                 "{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}",
                 t.context_label,

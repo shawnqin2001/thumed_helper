@@ -3,17 +3,19 @@ use crate::config;
 use crate::credentials::{self, UserInfo};
 use crate::environment::{self, CheckDetail, CheckItem, CheckResult};
 use crate::error::{Result, ThumedError};
+use crate::kubeconfig_import;
 use crate::runner::CommandRunner;
 use crate::tools::SetupStep;
 use crate::tui::state::{
     append_pod_number, move_index, scroll_report, App, ConfirmUninstallState, CredentialsForm,
-    ForwardingState, InstallPhase, MenuItem, PodAction, PodPickerState, ReportState, Screen,
-    Status,
+    ForwardingState, InitializeField, InstallPhase, MenuItem, PodAction, PodPickerState,
+    ReportState, Screen, Status,
 };
 use crate::tui::view;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use std::io;
+use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ControlFlow {
@@ -139,6 +141,29 @@ fn is_plain_char(key: KeyEvent) -> Option<char> {
     }
 }
 
+pub fn handle_paste(app: &mut App, text: &str) {
+    let cleaned: String = text.chars().filter(|c| !c.is_control()).collect();
+    if cleaned.is_empty() {
+        return;
+    }
+    match &mut app.screen {
+        Screen::Initialize(state) => match state.focused {
+            InitializeField::ConfigZip => state.config_zip.push_str(&cleaned),
+            InitializeField::Password => {
+                state.password.push_str(&cleaned);
+                state.edited = true;
+            }
+        },
+        Screen::InstallForm(form) if !form.phase.is_busy() => {
+            form.focused_mut().push_str(&cleaned);
+        }
+        Screen::CredentialsForm(form) => {
+            form.focused_mut().push_str(&cleaned);
+        }
+        _ => {}
+    }
+}
+
 fn handle_initialize_key<H: UiHost>(
     app: &mut App,
     host: &mut H,
@@ -146,29 +171,65 @@ fn handle_initialize_key<H: UiHost>(
     key: KeyEvent,
 ) -> KeyResult {
     match key.code {
+        KeyCode::Up | KeyCode::BackTab => {
+            if let Screen::Initialize(state) = &mut app.screen {
+                state.focused = state.focused.shift(-1);
+            }
+        }
+        KeyCode::Down | KeyCode::Tab => {
+            if let Screen::Initialize(state) = &mut app.screen {
+                state.focused = state.focused.shift(1);
+            }
+        }
         KeyCode::Enter => {
-            let edited_password = {
+            let (raw_zip, edited_password) = {
                 let Screen::Initialize(state) = &app.screen else {
                     return Ok(());
                 };
                 credentials::validate_password(&state.password)?;
-                state.edited.then(|| state.password.clone())
+                (
+                    state.config_zip.trim().to_string(),
+                    state.edited.then(|| state.password.clone()),
+                )
+            };
+            let backup = if !raw_zip.is_empty() {
+                let zip_path =
+                    kubeconfig_import::normalize_user_path(&raw_zip, dirs::home_dir().as_deref());
+                let outcome = kubeconfig_import::import_zip(&zip_path, app.paths.kubeconfig())?;
+                if let Screen::Initialize(state) = &mut app.screen {
+                    state.config_zip.clear();
+                }
+                outcome.backup
+            } else {
+                None
             };
             if let Some(password) = edited_password {
                 app.pending_startup_password = Some(password);
             }
-            check_environment(app, host, runner)?;
+            check_environment(app, host, runner, backup.as_deref())?;
         }
         KeyCode::Backspace => {
             if let Screen::Initialize(state) = &mut app.screen {
-                state.password.pop();
-                state.edited = true;
+                match state.focused {
+                    InitializeField::ConfigZip => {
+                        state.config_zip.pop();
+                    }
+                    InitializeField::Password => {
+                        state.password.pop();
+                        state.edited = true;
+                    }
+                }
             }
         }
         KeyCode::Delete => {
             if let Screen::Initialize(state) = &mut app.screen {
-                state.password.clear();
-                state.edited = true;
+                match state.focused {
+                    InitializeField::ConfigZip => state.config_zip.clear(),
+                    InitializeField::Password => {
+                        state.password.clear();
+                        state.edited = true;
+                    }
+                }
             }
         }
         KeyCode::Esc => {
@@ -178,8 +239,13 @@ fn handle_initialize_key<H: UiHost>(
         _ => {
             if let Some(character) = is_plain_char(key) {
                 if let Screen::Initialize(state) = &mut app.screen {
-                    state.password.push(character);
-                    state.edited = true;
+                    match state.focused {
+                        InitializeField::ConfigZip => state.config_zip.push(character),
+                        InitializeField::Password => {
+                            state.password.push(character);
+                            state.edited = true;
+                        }
+                    }
                 }
             }
         }
@@ -206,7 +272,7 @@ fn handle_menu_key<H: UiHost>(
             MenuItem::Forward => open_pod_picker(app, runner, PodAction::Forward),
             MenuItem::Uninstall => open_pod_picker(app, runner, PodAction::Uninstall),
             MenuItem::Credentials => open_credentials_form(app, runner)?,
-            MenuItem::CheckEnv => check_environment(app, host, runner)?,
+            MenuItem::CheckEnv => check_environment(app, host, runner, None)?,
         }
     }
     Ok(())
@@ -247,7 +313,7 @@ fn handle_report_key<H: UiHost>(
     match key.code {
         KeyCode::Esc | KeyCode::Enter => app.screen = Screen::Menu,
         _ => match is_plain_char(key) {
-            Some('r') => check_environment(app, host, runner)?,
+            Some('r') => check_environment(app, host, runner, None)?,
             Some('u') => open_credentials_form(app, runner)?,
             _ => {}
         },
@@ -282,6 +348,7 @@ fn check_environment<H: UiHost>(
     app: &mut App,
     host: &mut H,
     runner: &dyn CommandRunner,
+    kubeconfig_backup: Option<&Path>,
 ) -> KeyResult {
     app.status = Status::Checking;
     let initial_password = app.pending_startup_password.clone();
@@ -303,7 +370,18 @@ fn check_environment<H: UiHost>(
     }
     // Do not let keys queued while checking/installing dismiss the report.
     host.flush_queued_input()?;
-    let report = check_result?;
+    let mut report = check_result?;
+
+    if let Some(backup_path) = kubeconfig_backup {
+        if let Some(entry) = report
+            .iter_mut()
+            .find(|entry| entry.item == CheckItem::Kubeconfig)
+        {
+            if let Ok(CheckDetail::Kubeconfig { backup, .. }) = &mut entry.result {
+                *backup = Some(backup_path.display().to_string());
+            }
+        }
+    }
 
     if report
         .iter()

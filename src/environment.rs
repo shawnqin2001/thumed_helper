@@ -29,6 +29,10 @@ impl CheckItem {
 
 pub enum CheckDetail {
     Text(String),
+    Kubeconfig {
+        path: String,
+        backup: Option<String>,
+    },
     Account(UserInfo),
     Pods(Vec<PodInfo>),
 }
@@ -86,7 +90,7 @@ pub fn check_env(
     let config_exists = config.is_ok();
     report.push(CheckResult::new(
         CheckItem::Kubeconfig,
-        config.map(CheckDetail::Text),
+        config.map(|path| CheckDetail::Kubeconfig { path, backup: None }),
     ));
     if !config_exists {
         for item in CheckItem::ALL.into_iter().skip(1) {
