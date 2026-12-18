@@ -54,12 +54,12 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
 
-          # macOS Intel (x86_64)
-          - os: macos-15-intel
+          # macOS Intel (x86_64, cross-compiled on macos-latest)
+          - os: macos-latest
             target: x86_64-apple-darwin
 
           # macOS Apple Silicon (arm64)
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-darwin
 
           # Windows (x86_64)
@@ -79,6 +79,8 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
 
       - name: Show Rust version
         run: rustc --version
